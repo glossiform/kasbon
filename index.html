@@ -265,6 +265,18 @@ $('masuk').onclick = async () => {
   $('fK').className = x === 'K' ? '' : 'hide'; $('fL').className = x === 'L' ? '' : 'hide';
   $('tK').className = x === 'K' ? 'on' : ''; $('tL').className = x === 'L' ? 'on' : '';
 });
+// PDF dibuat di perangkat ini, jadi tim ops bisa menyimpannya tanpa akses ke Drive
+function tombolPdf(blob, nama) {
+  const unduh = document.createElement('a');
+  unduh.href = URL.createObjectURL(blob); unduh.download = nama; unduh.textContent = 'Unduh PDF';
+  unduh.style.cssText = 'display:inline-block;margin:0 8px 8px 0;padding:10px 14px;border-radius:6px;background:#0b5394;color:#fff;text-decoration:none';
+  $('pesan').appendChild(unduh);
+  const file = new File([blob], nama, {type: 'application/pdf'});
+  if (!(navigator.canShare && navigator.canShare({files: [file]}))) return;
+  const bagi = document.createElement('button'); bagi.textContent = 'Bagikan (WA)';
+  bagi.onclick = () => navigator.share({files: [file]}).catch(() => {});
+  $('pesan').appendChild(bagi);
+}
 $('kirim').onclick = async () => {
   $('kirim').disabled = true; pesan('Menyusun PDF...');
   try {
@@ -276,7 +288,9 @@ $('kirim').onclick = async () => {
     pesan('Mengirim ke Drive...');
     const {form, nomor, cabang, vessel, owner, jenis, pemohon, total, a, b, c, catatan, up, port, tiba, berangkat, activity} = d;
     const hasil = await server('kirim', PIN, {form, nomor, cabang, vessel, owner, jenis, pemohon, total, a, b, c, catatan, up, port, tiba, berangkat, activity, pdf: await b64(blob)});
-    pesan('Terkirim: ' + hasil.nomor + '\nMuat ulang halaman untuk membuat form berikutnya.');
+    pesan('Terkirim: ' + hasil.nomor + '\nSimpan PDF-nya dulu, baru muat ulang halaman untuk form berikutnya.\n');
+    const vsl = (d.header.find(x => x[0] === 'Vessel Name') || [])[1] || '';
+    tombolPdf(blob, (form === 'LPJ' ? 'LPJ-' : '') + hasil.nomor + '_' + vsl.replace(/[\\\/:*?"<>|]/g, '-') + '.pdf');
   } catch (e) { pesan('Belum terkirim. ' + e.message); $('kirim').disabled = false; }
 };
 </script>
