@@ -70,7 +70,8 @@
 
  <label>Nama pemohon</label><input id="pemohon">
  <label>Catatan (opsional)</label><textarea id="catatan"></textarea>
- <p><button id="kirim">Buat PDF &amp; Kirim</button></p>
+ <p><button class="s" id="preview">Preview dulu</button> <button id="kirim">Buat PDF &amp; Kirim</button></p>
+ <div id="pratinjau"></div>
 </div>
 <div id="pesan"></div>
 
@@ -147,6 +148,7 @@ async function buatPdf(d) {
       pg.drawImage(img, {x: 40, y: 780 - img.height * k, width: img.width * k, height: img.height * k});
     }
   }
+  if (d.draft) doc.getPages().forEach(p => p.drawText('DRAFT', {x: 110, y: 270, size: 130, font: fb, rotate: PDFLib.degrees(45), color: rgb(.8, .1, .1), opacity: .15}));
   return doc.save();
 }
 </script>
@@ -205,7 +207,7 @@ async function susunKasbon() {
   for (const f of $('qta').files) lampiran.push(await baca(f, 'Penawaran/EPDA'));
   for (const f of $('spk').files) lampiran.push(await baca(f, 'SPK'));
   const rev = REV && REV.form === 'Kasbon' ? REV : null;
-  const nomor = rev ? rev.no : nomorDipesan[cabang] || (nomorDipesan[cabang] = await server('pesanNomor', PIN, cabang));
+  const nomor = rev ? rev.no : nomorDipesan[cabang] || (PRATINJAU ? 'DRAFT' : (nomorDipesan[cabang] = await server('pesanNomor', PIN, cabang)));
   const isian = {voy: $('voy').value, port: $('port').value, arr: $('arr').value, dep: $('dep').value, up: $('up').value,
     rek: $('rek').value, items: items.map(({uraian, actual}) => ({uraian, actual}))};
   return {form: 'Kasbon', nomor, isian, cabang, vessel, owner, jenis: $('jenis').value,
@@ -282,7 +284,7 @@ async function susunRb() {
   }
   const [a, b, c] = bagian.map(g => g.items.reduce((s, i) => s + i.actual, 0)), total = a + b + c;
   const rev = REV && REV.form === 'RB' ? REV : null;
-  const nomor = rev ? rev.no : nomorDipesan['RB' + cabang] || (nomorDipesan['RB' + cabang] = await server('pesanNomor', PIN, cabang, 'RB'));
+  const nomor = rev ? rev.no : nomorDipesan['RB' + cabang] || (PRATINJAU ? 'DRAFT' : (nomorDipesan['RB' + cabang] = await server('pesanNomor', PIN, cabang, 'RB')));
   const ringkas = g => g.items.map(({uraian, actual, offering}) => ({uraian, actual, offering}));
   const periode = [tglID($('arrR').value), tglID($('depR').value)].filter(Boolean).join(' - ');
   const isian = {pic: v('picR'), jetty: v('jettyR'), periode, act: v('actR'), arr: $('arrR').value, dep: $('depR').value,
@@ -382,6 +384,29 @@ function tombolPdf(blob, nama) {
   bagi.onclick = () => navigator.share({files: [file]}).catch(() => {});
   $('pesan').appendChild(bagi);
 }
+// Preview: tidak memakai nomor, tidak menyimpan apa pun.
+let PRATINJAU = false;
+$('preview').onclick = async () => {
+  const kirimMati = $('kirim').disabled;
+  $('preview').disabled = $('kirim').disabled = true; pesan('Membuat preview...');
+  try {
+    PRATINJAU = true;
+    wajib($('pemohon').value, 'Isi nama pemohon');
+    const d = await ({Kasbon: susunKasbon, LPJ: susunLpj, RB: susunRb}[mode])();
+    d.pemohon = $('pemohon').value; d.catatan = $('catatan').value;
+    d.draft = true;
+    const url = URL.createObjectURL(new Blob([await buatPdf(d)], {type: 'application/pdf'}));
+    const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.textContent = 'Buka preview di tab baru';
+    const f = document.createElement('iframe'); f.src = url; f.title = 'Preview'; f.style.cssText = 'width:100%;height:70vh;border:1px solid #bbc4ce;margin-top:8px';
+    $('pratinjau').replaceChildren(a, f);
+    pesan('Ini preview. Belum bernomor dan belum terkirim.');
+  } catch (e) { pesan(e.message); }
+  PRATINJAU = false;
+  $('preview').disabled = false; $('kirim').disabled = kirimMati;
+};
+// isian berubah: preview lama tidak berlaku lagi
+['input', 'change'].forEach(t => $('app').addEventListener(t, () => $('pratinjau').replaceChildren()));
+$('app').addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.id !== 'preview') $('pratinjau').replaceChildren(); });
 $('kirim').onclick = async () => {
   $('kirim').disabled = true; pesan('Menyusun PDF...');
   try {
