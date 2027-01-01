@@ -2,7 +2,7 @@
 <html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Kasbon &amp; LPJ GLOSSI</title>
+<title>Kasbon, LPJ &amp; Reimburs GLOSSI</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <style>
  body{font-family:Arial,sans-serif;max-width:640px;margin:0 auto;padding:12px;color:#1c2733;background:#fff}
@@ -22,7 +22,7 @@
 <div id="app" class="hide">
  <div id="tolak"></div>
  <div id="revisi" class="item hide" style="background:#fff4d6;font-size:14px;white-space:pre-wrap"></div>
- <div class="tab"><button id="tK" class="on">Kasbon</button> <button id="tL">LPJ</button></div>
+ <div class="tab"><button id="tK" class="on">Kasbon</button> <button id="tL">LPJ</button> <button id="tR">Reimburs</button></div>
 
  <div id="fK">
   <label>Cabang</label><select id="cabang"></select>
@@ -38,6 +38,21 @@
   <label>Transfer ke (no. rekening, bank, atas nama)</label><input id="rek">
   <label>Penawaran / EPDA (wajib)</label><input id="qta" type="file" accept=".pdf,image/*" multiple>
   <label>SPK (wajib)</label><input id="spk" type="file" accept=".pdf,image/*" multiple>
+ </div>
+
+ <div id="fR" class="hide">
+  <label>Cabang</label><select id="cabangR"></select>
+  <label>Vessel Name</label><input id="vesselR">
+  <label>Owner</label><input id="ownerR">
+  <label>PIC customer</label><input id="picR">
+  <label>Jetty / Port</label><input id="jettyR">
+  <label>Tanggal tiba</label><input id="arrR" type="date">
+  <label>Tanggal berangkat</label><input id="depR" type="date">
+  <label>Activity</label><input id="actR">
+  <h3>Port Charge</h3><div id="itemsRA"></div><button class="s" id="addRA">+ Tambah</button>
+  <h3>Biaya Operasional (lumpsum, bukti boleh kosong)</h3><div id="itemsRB"></div><button class="s" id="addRB">+ Tambah</button>
+  <h3>Owner Matter / Other Expenses</h3><div id="itemsRC"></div><button class="s" id="addRC">+ Tambah</button>
+  <p style="font-size:13px">Bukti: nota, kwitansi, EPB, atau screenshot chat WA.</p>
  </div>
 
  <div id="fL" class="hide">
@@ -85,12 +100,12 @@ async function buatPdf(d) {
   const turun = (h = 14) => { y -= h; if (y < 60) baru(); };
 
   baru();
-  tulis(d.form === 'LPJ' ? 'LAPORAN PERTANGGUNG JAWABAN' : 'FORM KASBON', 40, {b: 1, s: 15}); turun(15);
+  tulis({LPJ: 'LAPORAN PERTANGGUNG JAWABAN', RB: 'LAPORAN REIMBURSEMENT CABANG'}[d.form] || 'FORM KASBON', 40, {b: 1, s: 15}); turun(15);
   tulis('PT GLOBAL LOGISTIK AGENSI', 40); turun(22);
   d.header.forEach(([k, v]) => { tulis(k, 40); tulis(': ' + (v || '-'), 150, {w: 400}); turun(); });
   turun(10);
 
-  const lpj = d.form === 'LPJ';
+  const lpj = d.form === 'LPJ' || d.form === 'RB';
   d.bagian.forEach(g => {
     if (g.judul) { tulis(g.judul, 40, {b: 1}); turun(); }
     garis(); tulis('No', 40, {b: 1}); tulis('Description', 65, {b: 1});
@@ -251,14 +266,44 @@ async function susunLpj() {
     ringkasan, lampiran};
 }
 
+const tglID = v => v ? v.split('-').reverse().join('/') : '';
+const KELOMPOK = [['PORT CHARGE', 'A', true], ['BIAYA OPERASIONAL', 'B', false], ['OWNER MATTER / OTHER EXPENSES', 'C', true]];
+
+async function susunRb() {
+  const v = id => $(id).value.trim();
+  const cabang = $('cabangR').value, vessel = v('vesselR'), owner = v('ownerR');
+  wajib(cabang, 'Pilih cabang'); wajib(vessel && owner, 'Isi vessel dan owner'); wajib(v('actR'), 'Isi activity');
+  const bagian = KELOMPOK.map(([judul, x, bukti]) => ({judul, bukti, items: ambil('itemsR' + x)}));
+  wajib(bagian.some(g => g.items.some(i => i.actual)), 'Isi minimal satu biaya');
+  const lampiran = [];
+  for (const g of bagian) for (const it of g.items) {
+    if (g.bukti && it.actual) wajib(it.files.length, 'Bukti belum ada: ' + it.uraian);
+    for (const f of it.files) lampiran.push(await baca(f, it.uraian));
+  }
+  const [a, b, c] = bagian.map(g => g.items.reduce((s, i) => s + i.actual, 0)), total = a + b + c;
+  const rev = REV && REV.form === 'RB' ? REV : null;
+  const nomor = rev ? rev.no : nomorDipesan['RB' + cabang] || (nomorDipesan['RB' + cabang] = await server('pesanNomor', PIN, cabang, 'RB'));
+  const ringkas = g => g.items.map(({uraian, actual, offering}) => ({uraian, actual, offering}));
+  const periode = [tglID($('arrR').value), tglID($('depR').value)].filter(Boolean).join(' - ');
+  const isian = {pic: v('picR'), jetty: v('jettyR'), periode, act: v('actR'), arr: $('arrR').value, dep: $('depR').value,
+    a: ringkas(bagian[0]), b: ringkas(bagian[1]), c: ringkas(bagian[2])};
+  return {form: 'RB', nomor, isian, cabang, vessel, owner, total, a, b, c,
+    up: v('picR'), port: v('jettyR'), tiba: $('arrR').value, berangkat: $('depR').value, activity: v('actR'),
+    header: [['Nomor Reimburs', nomor], ...(rev ? [['Revisi', String(rev.rev)]] : []), ['Submitted', tglIni()], ['Cabang', cabang],
+      ['Vessel Name', vessel], ['Customer', owner], ['PIC', v('picR')], ['Jetty / Port', v('jettyR')], ['Arr - Sailed', periode], ['Activity', v('actR')]],
+    bagian: bagian.filter(g => g.items.length), ringkasan: [['Total reimburs', rp(total)]], lampiran};
+}
+
 async function muat() {
   DATA = await server('getData', PIN);
   const isi = (id, list, label) => {
     $(id).innerHTML = '<option value="">- pilih -</option>';
     list.forEach(x => $(id).add(new Option(label(x), x.no)));
   };
-  $('cabang').innerHTML = '';
-  DATA.cabang.forEach(c => $('cabang').add(new Option(c, c)));
+  ['cabang', 'cabangR'].forEach(id => {
+    $(id).innerHTML = '';
+    DATA.cabang.forEach(c => $(id).add(new Option(c, c)));
+  });
   isi('kasbon', DATA.kasbons, k => k.no + ' | ' + k.vessel);
   tampilTolak();
 }
@@ -292,12 +337,16 @@ function perbaiki(x) {
       if (d.querySelector('.o')) d.querySelector('.o').value = it.offering || '';
     });
   };
-  $(x.form === 'LPJ' ? 'tL' : 'tK').click();
+  $({LPJ: 'tL', RB: 'tR'}[x.form] || 'tK').click();
   set('pemohon', x.pemohon);
   if (x.form === 'LPJ') {
     set('kasbon', x.no); tampilBayar();
     ['pic', 'jetty', 'periode', 'act'].forEach(k => { if (isi[k]) set(k, isi[k]); });
     baris('itemsA', isi.a); baris('itemsB', isi.b); baris('itemsC', isi.c);
+  } else if (x.form === 'RB') {
+    set('cabangR', x.cabang); set('vesselR', x.vessel); set('ownerR', x.owner);
+    [['picR', 'pic'], ['jettyR', 'jetty'], ['arrR', 'arr'], ['depR', 'dep'], ['actR', 'act']].forEach(([id, k]) => set(id, isi[k]));
+    baris('itemsRA', isi.a); baris('itemsRB', isi.b); baris('itemsRC', isi.c);
   } else {
     set('cabang', x.cabang); set('vessel', x.vessel); set('owner', x.owner); set('jenis', x.jenis);
     ['voy', 'port', 'arr', 'dep', 'up', 'rek'].forEach(k => set(k, isi[k]));
@@ -312,14 +361,14 @@ $('kasbon').onchange = tampilBayar;
 $('masuk').onclick = async () => {
   PIN = $('pin').value; pesan('Memuat data...');
   try { await muat(); $('login').className = 'hide'; $('app').className = ''; pesan('');
-    ['itemsK', 'itemsA', 'itemsB', 'itemsC'].forEach(tambah); }
+    ['itemsK', 'itemsA', 'itemsB', 'itemsC', 'itemsRA', 'itemsRB', 'itemsRC'].forEach(tambah); }
   catch (e) { pesan(e.message); }
 };
-['K', 'A', 'B', 'C'].forEach(x => $('add' + x).onclick = () => tambah('items' + x));
-['K', 'L'].forEach(x => $('t' + x).onclick = () => {
-  mode = x === 'K' ? 'Kasbon' : 'LPJ';
-  $('fK').className = x === 'K' ? '' : 'hide'; $('fL').className = x === 'L' ? '' : 'hide';
-  $('tK').className = x === 'K' ? 'on' : ''; $('tL').className = x === 'L' ? 'on' : '';
+['K', 'A', 'B', 'C', 'RA', 'RB', 'RC'].forEach(x => $('add' + x).onclick = () => tambah('items' + x));
+const TAB = {K: 'Kasbon', L: 'LPJ', R: 'RB'};
+Object.keys(TAB).forEach(x => $('t' + x).onclick = () => {
+  mode = TAB[x];
+  Object.keys(TAB).forEach(y => { $('f' + y).className = y === x ? '' : 'hide'; $('t' + y).className = y === x ? 'on' : ''; });
 });
 // PDF dibuat di perangkat ini, jadi tim ops bisa menyimpannya tanpa akses ke Drive
 function tombolPdf(blob, nama) {
@@ -337,7 +386,7 @@ $('kirim').onclick = async () => {
   $('kirim').disabled = true; pesan('Menyusun PDF...');
   try {
     wajib($('pemohon').value, 'Isi nama pemohon');
-    const d = await (mode === 'Kasbon' ? susunKasbon() : susunLpj());
+    const d = await ({Kasbon: susunKasbon, LPJ: susunLpj, RB: susunRb}[mode])();
     d.pemohon = $('pemohon').value; d.catatan = $('catatan').value;
     const blob = new Blob([await buatPdf(d)], {type: 'application/pdf'});
     wajib(blob.size < 25e6, 'File terlalu besar (lebih dari 25 MB). Kecilkan lampiran.');
